@@ -1,84 +1,91 @@
 /*
-  KITT centre-outward fading sequence — ESP32-C3 Super Mini
+  KITT centre-outward overlapping fade — ESP32-C3 Super Mini
 
-  EXISTING REPOSITORY WIRING (left to right):
-    Left       -> GPIO1
-    2nd left   -> GPIO10
-    Centre     -> GPIO21
-    2nd right  -> GPIO0
-    Right      -> GPIO3
+  Existing wiring, left to right:
+    GPIO1  = Left outer LED
+    GPIO10 = Inner-left LED
+    GPIO21 = Centre LED
+    GPIO0  = Inner-right LED
+    GPIO3  = Right outer LED
 
   Sequence:
-    1) Centre GPIO21: 100% smoothly down to 30%, then stays at 30%
-    2) Inner pair GPIO10 + GPIO0: 100% smoothly down to 30%, while centre stays at 30%
-    3) Outer pair GPIO1 + GPIO3: 100% smoothly down to 30%, while previous stages stay at 30%
-    Repeat continuously.
+    Stage 1: Centre fades 100% -> 30%.
+    Stage 2: Inner pair fades 100% -> 30%; centre fades 30% -> 0% at the same time.
+    Stage 3: Outer pair fades up 0% -> 100%, then fades 100% -> 0%;
+             inner pair fades 30% -> 0% while the outer pair comes up.
+    Repeat.
 
-  Each LED uses its existing series resistor and common GND.
-  PWM output is active-HIGH. No other hardware or pins are used.
+  No LEDs are held at 30% after their transition. PWM is active-HIGH.
 */
 
 #include <Arduino.h>
 
-constexpr uint8_t LED_LEFT        = 1;
-constexpr uint8_t LED_INNER_LEFT  = 10;
-constexpr uint8_t LED_CENTRE      = 21;
-constexpr uint8_t LED_INNER_RIGHT = 0;
-constexpr uint8_t LED_RIGHT       = 3;
+constexpr uint8_t LED_LEFT         = 1;
+constexpr uint8_t LED_INNER_LEFT   = 10;
+constexpr uint8_t LED_CENTRE       = 21;
+constexpr uint8_t LED_INNER_RIGHT  = 0;
+constexpr uint8_t LED_RIGHT        = 3;
 
-constexpr uint8_t ALL_LEDS[] = {
-  LED_LEFT, LED_INNER_LEFT, LED_CENTRE, LED_INNER_RIGHT, LED_RIGHT
-};
+constexpr uint8_t FULL = 255;
+constexpr uint8_t THIRTY_PERCENT = 77;
+constexpr uint8_t FADE_STEPS = 60;
+constexpr uint16_t STEP_DELAY_MS = 6;  // quicker, smooth transitions
 
-constexpr uint8_t FULL_BRIGHTNESS = 255;  // 100%
-constexpr uint8_t LOW_BRIGHTNESS  = 77;   // approx. 30%
-constexpr uint8_t FADE_STEP       = 3;
-constexpr uint16_t FADE_DELAY_MS  = 6;    // slightly faster fade
-
-void allOff() {
-  for (uint8_t i = 0; i < sizeof(ALL_LEDS) / sizeof(ALL_LEDS[0]); ++i) {
-    analogWrite(ALL_LEDS[i], 0);
-  }
-}
-
-void fadeGroup(const uint8_t *pins, uint8_t count) {
-  // Start only this stage at full brightness. Earlier stages remain at 30%.
-  for (uint8_t i = 0; i < count; ++i) {
-    analogWrite(pins[i], FULL_BRIGHTNESS);
-  }
-
-  // Smoothly fade this stage from 100% to approximately 30%.
-  for (int brightness = FULL_BRIGHTNESS;
-       brightness >= LOW_BRIGHTNESS;
-       brightness -= FADE_STEP) {
-    for (uint8_t i = 0; i < count; ++i) {
-      analogWrite(pins[i], brightness);
-    }
-    delay(FADE_DELAY_MS);
-  }
-
-  // Hold this stage at exactly the requested 30% PWM value.
-  for (uint8_t i = 0; i < count; ++i) {
-    analogWrite(pins[i], LOW_BRIGHTNESS);
-  }
+void writePair(uint8_t leftPin, uint8_t rightPin, int brightness) {
+  analogWrite(leftPin, constrain(brightness, 0, FULL));
+  analogWrite(rightPin, constrain(brightness, 0, FULL));
 }
 
 void setup() {
-  for (uint8_t i = 0; i < sizeof(ALL_LEDS) / sizeof(ALL_LEDS[0]); ++i) {
-    pinMode(ALL_LEDS[i], OUTPUT);
-    analogWrite(ALL_LEDS[i], 0);
+  const uint8_t pins[] = {
+    LED_LEFT, LED_INNER_LEFT, LED_CENTRE, LED_INNER_RIGHT, LED_RIGHT
+  };
+
+  for (uint8_t i = 0; i < sizeof(pins) / sizeof(pins[0]); ++i) {
+    pinMode(pins[i], OUTPUT);
+    analogWrite(pins[i], 0);
   }
 }
 
 void loop() {
-  const uint8_t centre[] = { LED_CENTRE };
-  const uint8_t innerPair[] = { LED_INNER_LEFT, LED_INNER_RIGHT };
-  const uint8_t outerPair[] = { LED_LEFT, LED_RIGHT };
+  // Start each cycle from dark.
+  analogWrite(LED_CENTRE, 0);
+  writePair(LED_INNER_LEFT, LED_INNER_RIGHT, 0);
+  writePair(LED_LEFT, LED_RIGHT, 0);
 
-  // Clear the previous cycle once; do not clear between stages.
-  allOff();
+  // STAGE 1: centre fades from 100% to 30%.
+  for (int b = FULL; b >= THIRTY_PERCENT; b -= 3) {
+    analogWrite(LED_CENTRE, b);
+    delay(STEP_DELAY_MS);
+  }
+  analogWrite(LED_CENTRE, THIRTY_PERCENT);
 
-  fadeGroup(centre, 1);
-  fadeGroup(innerPair, 2);
-  fadeGroup(outerPair, 2);
+  // STAGE 2: inner pair fades 100% -> 30%, while centre fades 30% -> 0%.
+  for (int i = 0; i <= FADE_STEPS; ++i) {
+    int inner = FULL - ((FULL - THIRTY_PERCENT) * i / FADE_STEPS);
+    int centre = THIRTY_PERCENT - (THIRTY_PERCENT * i / FADE_STEPS);
+    writePair(LED_INNER_LEFT, LED_INNER_RIGHT, inner);
+    analogWrite(LED_CENTRE, centre);
+    delay(STEP_DELAY_MS);
+  }
+  writePair(LED_INNER_LEFT, LED_INNER_RIGHT, THIRTY_PERCENT);
+  analogWrite(LED_CENTRE, 0);
+
+  // STAGE 3: outer pair rises to 100%; inner pair fades 30% -> 0%.
+  for (int i = 0; i <= FADE_STEPS; ++i) {
+    int outer = FULL * i / FADE_STEPS;
+    int inner = THIRTY_PERCENT - (THIRTY_PERCENT * i / FADE_STEPS);
+    writePair(LED_LEFT, LED_RIGHT, outer);
+    writePair(LED_INNER_LEFT, LED_INNER_RIGHT, inner);
+    delay(STEP_DELAY_MS);
+  }
+  writePair(LED_LEFT, LED_RIGHT, FULL);
+  writePair(LED_INNER_LEFT, LED_INNER_RIGHT, 0);
+
+  // Outer pair fades completely out before the next cycle begins.
+  for (int b = FULL; b >= 0; b -= 3) {
+    writePair(LED_LEFT, LED_RIGHT, b);
+    delay(STEP_DELAY_MS);
+  }
+  writePair(LED_LEFT, LED_RIGHT, 0);
 }
