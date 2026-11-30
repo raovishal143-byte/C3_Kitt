@@ -2,7 +2,7 @@ name: Build C3 KITT Firmware
 
 on:
   push:
-    branches: [main]
+    branches: [main, kitt-centre-out-fade]
   workflow_dispatch:
 
 jobs:
