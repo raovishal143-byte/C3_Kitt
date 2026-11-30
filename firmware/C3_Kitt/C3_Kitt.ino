@@ -1,94 +1,83 @@
 /*
-  KITT scan — ESP32-C3 Super Mini
-  Five-LED scanner with a two-LED trailing fade.
+  KITT centre-outward fading sequence — ESP32-C3 Super Mini
 
-  Final LED order, left to right:
-    LED 1 (Left)   -> GPIO1
-    LED 2          -> GPIO10
-    LED 3 (Centre) -> GPIO21
-    LED 4          -> GPIO0
-    LED 5 (Right)  -> GPIO3
+  EXISTING REPOSITORY WIRING (left to right):
+    Left       -> GPIO1
+    2nd left   -> GPIO10
+    Centre     -> GPIO21
+    2nd right  -> GPIO0
+    Right      -> GPIO3
 
-  Wiring per LED:
-    GPIO -> series resistor -> LED anode (+)
-    LED cathode (-) -> GND
+  Sequence:
+    1) Centre GPIO21: 100% smoothly down to 30%
+    2) Inner pair GPIO10 + GPIO0: 100% smoothly down to 30%
+    3) Outer pair GPIO1 + GPIO3: 100% smoothly down to 30%
+    Repeat continuously.
 
-  Brightness:
-    Moving/main LED          = 100%
-    First trailing LED       =  25%
-    Second trailing LED      =  15%
-    All other LEDs           =   0%
-
-  Movement:
-    Left to right, then right to left.
-    200 ms per position.
-
-  No buzzer/audio output is included.
+  Each LED uses its existing series resistor and common GND.
+  PWM output is active-HIGH. No other hardware or pins are used.
 */
 
 #include <Arduino.h>
 
-constexpr uint8_t LED_PINS[] = {1, 10, 21, 0, 3};
-constexpr int8_t LED_COUNT = sizeof(LED_PINS) / sizeof(LED_PINS[0]);
+constexpr uint8_t LED_LEFT       = 1;
+constexpr uint8_t LED_INNER_LEFT = 10;
+constexpr uint8_t LED_CENTRE     = 21;
+constexpr uint8_t LED_INNER_RIGHT= 0;
+constexpr uint8_t LED_RIGHT      = 3;
 
-constexpr uint8_t MAIN_BRIGHTNESS = 255;  // 100% (8-bit PWM)
-constexpr uint8_t FIRST_TAIL_BRIGHTNESS = 64;  // approx. 25%
-constexpr uint8_t SECOND_TAIL_BRIGHTNESS = 38; // approx. 15%
-constexpr uint32_t STEP_TIME_MS = 250;
+constexpr uint8_t ALL_LEDS[] = {
+  LED_LEFT, LED_INNER_LEFT, LED_CENTRE, LED_INNER_RIGHT, LED_RIGHT
+};
 
-int8_t position = 0;
-int8_t direction = 1;
-uint32_t lastStep = 0;
+constexpr uint8_t FULL_BRIGHTNESS = 255;  // 100%
+constexpr uint8_t LOW_BRIGHTNESS  = 77;   // approx. 30%
+constexpr uint8_t FADE_STEP       = 2;
+constexpr uint16_t FADE_DELAY_MS  = 8;
 
-void showScanner(int8_t mainPosition, int8_t travelDirection) {
-  // Turn all LEDs off before applying the three brightness levels.
-  for (uint8_t i = 0; i < LED_COUNT; ++i) {
-    analogWrite(LED_PINS[i], 0);
+void allOff() {
+  for (uint8_t i = 0; i < sizeof(ALL_LEDS) / sizeof(ALL_LEDS[0]); ++i) {
+    analogWrite(ALL_LEDS[i], 0);
+  }
+}
+
+void fadeGroup(const uint8_t *pins, uint8_t count) {
+  allOff();
+
+  // Start this stage at full brightness.
+  for (uint8_t i = 0; i < count; ++i) {
+    analogWrite(pins[i], FULL_BRIGHTNESS);
   }
 
-  // Main moving LED.
-  analogWrite(LED_PINS[mainPosition], MAIN_BRIGHTNESS);
-
-  // First trailing LED, immediately behind the moving head.
-  const int8_t firstTailPosition = mainPosition - travelDirection;
-  if (firstTailPosition >= 0 && firstTailPosition < LED_COUNT) {
-    analogWrite(LED_PINS[firstTailPosition], FIRST_TAIL_BRIGHTNESS);
+  // Smoothly fade together from 100% to approximately 30%.
+  for (int brightness = FULL_BRIGHTNESS;
+       brightness >= LOW_BRIGHTNESS;
+       brightness -= FADE_STEP) {
+    for (uint8_t i = 0; i < count; ++i) {
+      analogWrite(pins[i], brightness);
+    }
+    delay(FADE_DELAY_MS);
   }
 
-  // Second trailing LED, one more position behind the first tail.
-  const int8_t secondTailPosition = mainPosition - (2 * travelDirection);
-  if (secondTailPosition >= 0 && secondTailPosition < LED_COUNT) {
-    analogWrite(LED_PINS[secondTailPosition], SECOND_TAIL_BRIGHTNESS);
+  // Ensure the final level is exactly the requested 30% PWM value.
+  for (uint8_t i = 0; i < count; ++i) {
+    analogWrite(pins[i], LOW_BRIGHTNESS);
   }
 }
 
 void setup() {
-  for (uint8_t i = 0; i < LED_COUNT; ++i) {
-    pinMode(LED_PINS[i], OUTPUT);
-    analogWrite(LED_PINS[i], 0);
+  for (uint8_t i = 0; i < sizeof(ALL_LEDS) / sizeof(ALL_LEDS[0]); ++i) {
+    pinMode(ALL_LEDS[i], OUTPUT);
+    analogWrite(ALL_LEDS[i], 0);
   }
-
-  position = 0;
-  direction = 1;
-  showScanner(position, direction);
-  lastStep = millis();
 }
 
 void loop() {
-  const uint32_t now = millis();
+  const uint8_t centre[] = { LED_CENTRE };
+  const uint8_t innerPair[] = { LED_INNER_LEFT, LED_INNER_RIGHT };
+  const uint8_t outerPair[] = { LED_LEFT, LED_RIGHT };
 
-  if (now - lastStep >= STEP_TIME_MS) {
-    lastStep = now;
-
-    int8_t nextPosition = position + direction;
-
-    // Reverse at either end, without skipping an endpoint.
-    if (nextPosition < 0 || nextPosition >= LED_COUNT) {
-      direction = -direction;
-      nextPosition = position + direction;
-    }
-
-    position = nextPosition;
-    showScanner(position, direction);
-  }
+  fadeGroup(centre, 1);
+  fadeGroup(innerPair, 2);
+  fadeGroup(outerPair, 2);
 }
