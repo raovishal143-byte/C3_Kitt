@@ -10,7 +10,7 @@
 
   Sequence:
     Stage 1: Outer pair fades 100% -> 30%.
-    Stage 2: Inner pair fades 0% -> 100%, while outer pair fades 30% -> 0%.
+    Stage 2: Inner pair fades 100% -> 30%, while outer pair fades 30% -> 0%.
     Stage 3: Centre fades 0% -> 100%, while inner pair fades 30% -> 0%.
     Stage 4: Centre fades 100% -> 0%, then repeat.
 
@@ -59,20 +59,18 @@ void loop() {
   }
   writePair(LED_LEFT, LED_RIGHT, THIRTY_PERCENT);
 
-  // STAGE 2: inner pair rises 0% -> 100%, outer pair fades 30% -> 0%.
+  // STAGE 2: inner pair fades 100% -> 30%, outer pair fades 30% -> 0%.
   for (int i = 0; i <= FADE_STEPS; ++i) {
-    int inner = FULL * i / FADE_STEPS;
+    int inner = FULL - ((FULL - THIRTY_PERCENT) * i / FADE_STEPS);
     int outer = THIRTY_PERCENT - (THIRTY_PERCENT * i / FADE_STEPS);
     writePair(LED_INNER_LEFT, LED_INNER_RIGHT, inner);
     writePair(LED_LEFT, LED_RIGHT, outer);
     delay(STEP_DELAY_MS);
   }
-  writePair(LED_INNER_LEFT, LED_INNER_RIGHT, FULL);
+  writePair(LED_INNER_LEFT, LED_INNER_RIGHT, THIRTY_PERCENT);
   writePair(LED_LEFT, LED_RIGHT, 0);
 
   // STAGE 3: centre rises 0% -> 100%, inner pair fades 30% -> 0%.
-  // First bring the inner pair to 30% so the handoff is continuous.
-  writePair(LED_INNER_LEFT, LED_INNER_RIGHT, THIRTY_PERCENT);
   for (int i = 0; i <= FADE_STEPS; ++i) {
     int centre = FULL * i / FADE_STEPS;
     int inner = THIRTY_PERCENT - (THIRTY_PERCENT * i / FADE_STEPS);
